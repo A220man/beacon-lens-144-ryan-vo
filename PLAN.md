@@ -4,7 +4,7 @@ Each round completes one feature or repair. Future items are planned, not implem
 
 ## Current round
 
-wiki-generation-improvements
+agent-reasoning
 
 ## Roadmap
 
@@ -69,13 +69,17 @@ Tests: `backend/tests/test_wiki_service.py::TestWikiServiceMultiDoc`
 
 ### agent-reasoning — Autonomous reasoning agent with tool use
 
-Status: planned
+Status: done
 
 Acceptance:
 - Agent answers questions using RAG + wiki tools
 - Multi-step reasoning with tool calls
 - Citations link back to source chunks
 - Streaming responses
+
+Implementation: `backend/app/api/v1/agent.py`
+
+Tests: `backend/tests/test_agent_reasoning.py`
 
 ### auth-oidc — OIDC authentication with Keycloak
 

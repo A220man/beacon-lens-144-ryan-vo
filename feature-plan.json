@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "current_feature": "wiki-generation-improvements",
+  "current_feature": "agent-reasoning",
   "features": [
     {
       "id": "skeleton-fastapi-react",
@@ -118,15 +118,19 @@
     {
       "id": "agent-reasoning",
       "title": "Autonomous reasoning agent with tool use",
-      "status": "planned",
+      "status": "done",
       "acceptance": [
         "Agent answers questions using RAG + wiki tools",
         "Multi-step reasoning with tool calls",
         "Citations link back to source chunks",
         "Streaming responses"
       ],
-      "implementation": [],
-      "tests": []
+      "implementation": [
+        "backend/app/api/v1/agent.py"
+      ],
+      "tests": [
+        "backend/tests/test_agent_reasoning.py"
+      ]
     },
     {
       "id": "auth-oidc",
@@ -157,4 +161,3 @@
     }
   ]
 }
-
