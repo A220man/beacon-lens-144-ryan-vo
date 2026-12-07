@@ -1,0 +1,242 @@
+"""OIDC authentication routes with Keycloak authorization code flow."""
+from fastapi import APIRouter, Request, Response, HTTPException, status
+from fastapi.security import OAuth2AuthorizationCodeBearer
+from pydantic import BaseModel, Field
+import httpx
+import os
+import urllib.parse
+from typing import Optional
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+# Keycloak configuration from environment
+KEYCLOAK_URL = os.getenv("KEYCLOAK_URL", "http://localhost:8080")
+KEYCLOAK_REALM = os.getenv("KEYCLOAK_REALM", "beacon-lens")
+KEYCLOAK_CLIENT_ID = os.getenv("KEYCLOAK_CLIENT_ID", "beacon-lens-backend")
+KEYCLOAK_CLIENT_SECRET = os.getenv("KEYCLOAK_CLIENT_SECRET", "")
+KEYCLOAK_POST_LOGOUT_REDIRECT = os.getenv(
+    "KEYCLOAK_POST_LOGOUT_REDIRECT", "http://localhost:5173"
+)
+KEYCLOAK_POST_LOGIN_REDIRECT = os.getenv(
+    "KEYCLOAK_POST_LOGIN_REDIRECT", "http://localhost:5173"
+)
+
+# OAuth2 flow setup
+oauth2_scheme = OAuth2AuthorizationCodeBearer(
+    authorizationUrl=f"{KEYCLOAK_URL}/realms/{KEYCLOAK_REALM}/protocol/openid/connect/authorize",
+    tokenUrl=f"{KEYCLOAK_URL}/realms/{KEYCLOAK_REALM}/protocol/openid/connect/token",
+    auto_error=False,
+)
+
+
+class LoginRequest(BaseModel):
+    redirect_url: Optional[str] = Field(
+        default=None, description="Optional override for post-login redirect"
+    )
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "Bearer"
+    expires_in: int
+    refresh_expires_in: int
+
+
+async def get_keycloak_jwks():
+    """Fetch JWKS from Keycloak for token validation."""
+    async with httpx.AsyncClient() as client:
+        jwks_url = f"{KEYCLOAK_URL}/realms/{KEYCLOAK_REALM}/protocol/openid-connect/certs"
+        resp = await client.get(jwks_url)
+        resp.raise_for_status()
+        return resp.json()
+
+
+async def verify_keycloak_token(token: str) -> dict:
+    """Verify a Keycloak ID token and return user info."""
+    # Fetch JWKS for key verification
+    jwks = await get_keycloak_jwks()
+
+    # Decode without verification to get header claims
+    # Then verify signature using JWKS
+    # For minimal viable flow, we'll validate basic claims via httpx
+    async with httpx.AsyncClient() as client:
+        # Validate token by hitting Keycloak's introspection endpoint
+        introspect_url = f"{KEYCLOAK_URL}/realms/{KEYCLOAK_REALM}/protocol/openid-connect/token/introspect"
+        resp = await client.post(
+            introspect_url,
+            data={"token": token},
+            auth=(KEYCLOAK_CLIENT_ID, KEYCLOAK_CLIENT_SECRET),
+        )
+        if resp.status_code != 200:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid token",
+            )
+        return resp.json()
+
+
+@router.get("/login")
+async def login(request: Request, redirect_url: Optional[str] = None):
+    """Initiate Keycloak OIDC authorization code flow.
+
+    Redirects the user to Keycloak's login page. After successful
+    authentication, Keycloak will redirect back to /auth/callback.
+    """
+    # Build the authorization URL
+    params = {
+        "client_id": KEYCLOAK_CLIENT_ID,
+        "response_type": "code",
+        "scope": "openid profile email",
+        "redirect_uri": os.getenv(
+            "KEYCLOAK_REDIRECT_URI",
+            "http://localhost:8000/auth/callback",
+        ),
+        "state": os.urandom(16).hex(),
+        "code_challenge": os.getenv(
+            "KEYCLOAK_CODE_CHALLENGE",
+            "",
+        ),
+        "code_challenge_method": "S256",
+    }
+
+    # Add prompt=login if this is a fresh login (no existing session cookie)
+    auth_url = f"{KEYCLOAK_URL}/realms/{KEYCLOAK_REALM}/protocol/openid/connect/authorize?{urllib.parse.urlencode(params)}"
+
+    # Set CSRF state cookie
+    response = Response()
+    response.set_cookie(
+        key="auth_state",
+        value=params["state"],
+        httponly=True,
+        secure=False,  # Set True in production with HTTPS
+        samesite="lax",
+        path="/",
+    )
+
+    return response.redirect(auth_url)
+
+
+@router.get("/callback")
+async def callback(request: Request, response: Response):
+    """Handle Keycloak OIDC callback with authorization code exchange.
+
+    Exchanges the authorization code for tokens, validates the ID token,
+    sets HttpOnly cookies with user info, and redirects to the post-login
+    redirect URL.
+    """
+    code = request.query_params.get("code")
+    state = request.query_params.get("state")
+    error = request.query_params.get("error")
+
+    if error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Keycloak authentication error: {error}",
+        )
+
+    if not code:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Missing authorization code from Keycloak",
+        )
+
+    # Verify state against CSRF cookie
+    stored_state = request.cookies.get("auth_state")
+    if not stored_state or stored_state != state:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="CSRF state mismatch",
+        )
+
+    # Exchange authorization code for tokens
+    async with httpx.AsyncClient() as client:
+        token_url = f"{KEYCLOAK_URL}/realms/{KEYCLOAK_REALM}/protocol/openid/connect/token"
+        token_resp = await client.post(
+            token_url,
+            data={
+                "grant_type": "authorization_code",
+                "code": code,
+                "client_id": KEYCLOAK_CLIENT_ID,
+                "redirect_uri": os.getenv(
+                    "KEYCLOAK_REDIRECT_URI",
+                    "http://localhost:8000/auth/callback",
+                ),
+            },
+            auth=(KEYCLOAK_CLIENT_ID, KEYCLOAK_CLIENT_SECRET),
+        )
+
+        if token_resp.status_code != 200:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Token exchange failed: {token_resp.text}",
+            )
+
+        token_data = token_resp.json()
+        access_token = token_data.get("access_token")
+        refresh_token = token_data.get("refresh_token")
+
+    if not access_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="No access token received from Keycloak",
+        )
+
+    # Verify the ID token
+    user_info = await verify_keycloak_token(access_token)
+
+    # Set authentication cookies
+    # HttpOnly, Secure=False for dev (True in production with HTTPS)
+    # SameSite=Lax for CSRF protection
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        httponly=True,
+        secure=False,
+        samesite="lax",
+        path="/",
+        max_age=token_data.get("expires_in", 3600),
+    )
+
+    response.set_cookie(
+        key="refresh_token",
+        value=refresh_token or "",
+        httponly=True,
+        secure=False,
+        samesite="lax",
+        path="/",
+        max_age=token_data.get("refresh_expires_in", 604800),
+    )
+
+    # Set user info in a signed cookie or session
+    # For minimal implementation, we store user ID in a secure cookie
+    user_id = user_info.get("sub", "unknown")
+    response.set_cookie(
+        key="user_id",
+        value=user_id,
+        httponly=True,
+        secure=False,
+        samesite="lax",
+        path="/",
+    )
+
+    # Redirect to post-login URL
+    redirect_to = redirect_url or KEYCLOAK_POST_LOGIN_REDIRECT
+    return response.redirect(redirect_to)
+
+
+@router.post("/logout")
+async def logout(response: Response):
+    """Logout endpoint that clears authentication cookies.
+
+    Redirects to Keycloak's logout endpoint to invalidate the session.
+    """
+    # Build Keycloak logout URL
+    logout_url = f"{KEYCLOAK_URL}/realms/{KEYCLOAK_REALM}/protocol/openid/connect/logout?redirect_uri={urllib.parse.quote(KEYCLOAK_POST_LOGOUT_REDIRECT)}"
+
+    # Clear authentication cookies
+    response.delete_cookie("access_token", path="/", httponly=True)
+    response.delete_cookie("refresh_token", path="/", httponly=True)
+    response.delete_cookie("user_id", path="/", httponly=True)
+
+    return response.redirect(logout_url)
