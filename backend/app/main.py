@@ -1,4 +1,3 @@
-
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,7 +5,7 @@ from pydantic import BaseModel
 import os
 
 from .database import init_db, close_db
-from .api.v1 import documents, wiki
+from .api.v1 import documents, wiki, auth
 
 
 class HealthResponse(BaseModel):
@@ -37,6 +36,7 @@ def create_app() -> FastAPI:
     # Include routers
     app.include_router(documents.router, prefix="/api/v1")
     app.include_router(wiki.router, prefix="/api/v1")
+    app.include_router(auth.router, prefix="/api/v1")
 
     # CORS for frontend
     app.add_middleware(
