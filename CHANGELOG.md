@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.12.0 — work-in-progress checkpoint
+
+Partial code published for continued development. Known issues: STATUS.md.
+
 ## 1.11.0 — work-in-progress checkpoint
 
 Partial code published for continued development. Known issues: STATUS.md.
@@ -98,3 +102,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reasoning agent with tool use
 - OIDC authentication with Keycloak integration
 - Content-addressable caching for incremental reprocessing (Issue #1679)
+## 1.11.1 — work-in-progress checkpoint
+
+### Added
+- OIDC authentication with Keycloak: `/auth/me` endpoint returning current user from cookie
+- `get_current_user` dependency for protecting API routes
+- `/auth/login`, `/auth/callback`, `/auth/logout` routes (pre-existing, now fully registered)
+- HttpOnly cookies with CSRF protection (samesite=lax) for access_token, refresh_token, user_id
+
+### Changed
+- `backend/app/api/v1/__init__.py`: added `auth` to imports and `__all__`
+- `PLAN.md`: auth-oidc status updated to `in_progress`
