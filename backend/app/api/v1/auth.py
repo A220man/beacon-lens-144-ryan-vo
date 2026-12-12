@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 import httpx
 import os
 import urllib.parse
-from typing import Optional
+from typing import Optional, Dict, Any
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -240,3 +240,30 @@ async def logout(response: Response):
     response.delete_cookie("user_id", path="/", httponly=True)
 
     return response.redirect(logout_url)
+
+@router.get("/me", response_model=Dict[str, Any])
+async def get_me(request: Request):
+    """Get the current authenticated user.
+    
+    Reads the user_id cookie set during OAuth2 authentication and returns
+    the user information. This endpoint can be used to check authentication
+    status and user roles for protected API endpoints.
+    """
+    user_id = request.cookies.get("user_id")
+    if not user_id or user_id == "unknown":
+        return {"sub": "anonymous", "authenticated": False}
+    return {"sub": user_id, "authenticated": True}
+
+def get_current_user(request: Request) -> dict:
+    """Get the current authenticated user from the user_id cookie.
+    
+    This dependency can be used to protect API endpoints.
+    Returns a dict with user info or raises HTTPException if not authenticated.
+    """
+    user_id = request.cookies.get("user_id")
+    if not user_id or user_id == "unknown":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+        )
+    return {"sub": user_id, "authenticated": True}
