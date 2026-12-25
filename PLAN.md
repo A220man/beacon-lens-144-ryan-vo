@@ -83,13 +83,17 @@ Tests: `backend/tests/test_agent_reasoning.py`
 
 ### auth-oidc — OIDC authentication with Keycloak
 
-Status: planned
+Status: in_progress
 
 Acceptance:
 - Login via Keycloak authorization code flow
 - HttpOnly cookies with CSRF protection
 - Role-based access (viewer/operator/admin)
 - Protected API endpoints
+
+Implementation: `backend/app/api/v1/auth.py`
+
+Tests: `backend/tests/test_auth.py`
 
 ### content-cache — Content-addressable caching for reprocessing (Issue #1679)
 
