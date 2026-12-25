@@ -73,7 +73,11 @@ async def verify_keycloak_token(token: str) -> dict:
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid token",
             )
-        return resp.json()
+        token_info = resp.json()
+        # Extract realm roles from token info if present
+        # Keycloak includes roles in the introspection response when configured
+        token_info["realm_roles"] = token_info.get("realm_roles", [])
+        return token_info
 
 
 @router.get("/login")
@@ -246,15 +250,28 @@ async def get_me(request: Request):
     """Get the current authenticated user.
     
     Reads the user_id cookie set during OAuth2 authentication and returns
-    the user information. This endpoint can be used to check authentication
-    status and user roles for protected API endpoints.
+    the user information including roles. This endpoint can be used to check
+    authentication status and user roles for protected API endpoints.
     """
     user_id = request.cookies.get("user_id")
     if not user_id or user_id == "unknown":
         return {"sub": "anonymous", "authenticated": False}
-    return {"sub": user_id, "authenticated": True}
+    # Read the access token cookie to fetch user info from Keycloak
+    access_token = request.cookies.get("access_token")
+    user_info = {"sub": user_id, "authenticated": True, "roles": []}
+    if access_token:
+        try:
+            user_info = await verify_keycloak_token(access_token)
+            # Normalize roles to a list
+            roles = user_info.get("realm_roles", [])
+            if isinstance(roles, str):
+                roles = [roles]
+            user_info["roles"] = roles
+        except HTTPException:
+            pass
+    return user_info
 
-def get_current_user(request: Request) -> dict:
+async def get_current_user(request: Request) -> dict:
     """Get the current authenticated user from the user_id cookie.
     
     This dependency can be used to protect API endpoints.
@@ -266,4 +283,59 @@ def get_current_user(request: Request) -> dict:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
         )
-    return {"sub": user_id, "authenticated": True}
+    # Also fetch role info
+    access_token = request.cookies.get("access_token")
+    roles = []
+    if access_token:
+        try:
+            token_info = await verify_keycloak_token(access_token)
+            roles = token_info.get("realm_roles", [])
+            if isinstance(roles, str):
+                roles = [roles]
+        except HTTPException:
+            pass
+    return {"sub": user_id, "authenticated": True, "roles": roles}
+
+# Role-based access control
+ROLE_VIEWER = "viewer"
+ROLE_OPERATOR = "operator"
+ROLE_ADMIN = "admin"
+
+ROLE_HIERARCHY = {
+    ROLE_ADMIN: {ROLE_OPERATOR, ROLE_VIEWER},
+    ROLE_OPERATOR: {ROLE_VIEWER},
+    ROLE_VIEWER: set(),
+}
+
+def require_role(*allowed_roles: str):
+    """Dependency to enforce role-based access control.
+    
+    Args:
+        *allowed_roles: One or more role names that are allowed to access
+            the endpoint. At least one must match the user's roles.
+    
+    Returns:
+        dict: The current user dict including roles.
+    
+    Raises:
+        HTTPException: 401 if not authenticated, 403 if insufficient roles.
+    """
+    async def dependency(request: Request) -> dict:
+        user = await get_current_user(request)
+        user_roles = user.get("roles", [])
+        # Check direct role match
+        if any(role in user_roles for role in allowed_roles):
+            return user
+        # Check role hierarchy: admin includes operator includes viewer
+        user_role_set = set(user_roles)
+        for allowed in allowed_roles:
+            if allowed == ROLE_ADMIN and ROLE_OPERATOR in user_role_set:
+                return user
+            if allowed == ROLE_OPERATOR and ROLE_VIEWER in user_role_set:
+                return user
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Insufficient permissions. Required: {', '.join(allowed_roles)}, "
+                   f"have: {', '.join(user_roles) if user_roles else 'none'}",
+        )
+    return dependency

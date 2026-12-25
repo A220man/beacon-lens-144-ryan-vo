@@ -135,15 +135,19 @@
     {
       "id": "auth-oidc",
       "title": "OIDC authentication with Keycloak",
-      "status": "planned",
+      "status": "in_progress",
       "acceptance": [
         "Login via Keycloak authorization code flow",
         "HttpOnly cookies with CSRF protection",
         "Role-based access (viewer/operator/admin)",
         "Protected API endpoints"
       ],
-      "implementation": [],
-      "tests": []
+      "implementation": [
+        "backend/app/api/v1/auth.py"
+      ],
+      "tests": [
+        "backend/tests/test_auth.py"
+      ]
     },
     {
       "id": "content-cache",
