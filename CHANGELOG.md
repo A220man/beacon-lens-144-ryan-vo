@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.0 — work-in-progress checkpoint
+
+Partial code published for continued development. Known issues: STATUS.md.
+
 ## 1.13.0 — work-in-progress checkpoint
 
 Partial code published for continued development. Known issues: STATUS.md.
@@ -116,4 +120,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `backend/app/api/v1/__init__.py`: added `auth` to imports and `__all__`
-- `PLAN.md`: auth-oidc status updated to `in_progress`
+## 1.13.1 — 2026-12-31
+
+### Fixed
+- `/auth/me` endpoint now correctly returns `authenticated: False` when Keycloak access_token verification fails, instead of silently returning `authenticated: True` with empty roles
+
+### Changed
+- `backend/app/api/v1/auth.py`: Token verification failure in `get_me` handler now properly reflects authentication status

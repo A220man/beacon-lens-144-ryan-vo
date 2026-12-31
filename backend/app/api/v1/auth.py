@@ -268,7 +268,8 @@ async def get_me(request: Request):
                 roles = [roles]
             user_info["roles"] = roles
         except HTTPException:
-            pass
+            # Token verification failed - user is not properly authenticated
+            return {"sub": user_id, "authenticated": False, "roles": []}
     return user_info
 
 async def get_current_user(request: Request) -> dict:
